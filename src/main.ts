@@ -1,4 +1,4 @@
-import { App, getIcon, ItemView, Notice, Plugin, PluginSettingTab, Setting, WorkspaceLeaf } from 'obsidian';
+import { App, ButtonComponent, getIcon, ItemView, Notice, Plugin, PluginSettingTab, requireApiVersion, Setting, WorkspaceLeaf } from 'obsidian';
 
 const VIEW_TYPE = 'ticktick-view';
 const PARTITION = 'persist:ticktick';
@@ -74,12 +74,13 @@ export default class TickTickPlugin extends Plugin {
 	}
 
 	// TickTick keeps its login token in the `t` cookie (unofficial; verify if login detection breaks).
-	async isLoggedIn() {
+	// null = unknown (session unreachable, e.g. no Electron remote), so the UI does not claim "logged out".
+	async isLoggedIn(): Promise<boolean | null> {
 		try {
 			return (await session().cookies.get({ url: 'https://ticktick.com', name: 't' })).length > 0;
 		} catch (e) {
 			console.error(e);
-			return false;
+			return null;
 		}
 	}
 
@@ -148,23 +149,34 @@ class TickTickSettingTab extends PluginSettingTab {
 		setting.setName('Account management');
 		void this.plugin.isLoggedIn().then((loggedIn) => {
 			setting.controlEl.empty();
-			setting
-				.setDesc(loggedIn ? 'Logged in to TickTick.' : 'Not logged in to TickTick.')
-				.addButton((b) => {
-					if (loggedIn) {
-						// Same look as the deprecated setWarning(); its replacement, setDestructive(), needs Obsidian 1.13.
-						b.buttonEl.addClass('mod-warning');
-						return b.setButtonText('Logout').onClick(async () => {
-							await this.plugin.logout();
-							this.renderAccount(setting);
-						});
-					}
-					return b.setButtonText('Login').setCta().onClick(() => {
-						// Close the settings modal so the new tab is visible.
-						(this.app as App & { setting?: { close(): void } }).setting?.close();
-						return this.plugin.login();
-					});
-				});
+			setting.setDesc(
+				loggedIn === null
+					? 'Could not check TickTick login status.'
+					: loggedIn
+						? 'Logged in to TickTick.'
+						: 'Not logged in to TickTick.',
+			);
+			// Unknown status: offer both buttons rather than hide Logout from a logged-in user.
+			if (loggedIn !== true) setting.addButton((b) => this.loginButton(b));
+			if (loggedIn !== false) setting.addButton((b) => this.logoutButton(b, setting));
+		});
+	}
+
+	private loginButton(b: ButtonComponent) {
+		b.setButtonText('Login').setCta().onClick(() => {
+			// Close the settings modal so the new tab is visible.
+			(this.app as App & { setting?: { close(): void } }).setting?.close();
+			return this.plugin.login();
+		});
+	}
+
+	private logoutButton(b: ButtonComponent, setting: Setting) {
+		// setDestructive() exists from 1.13; older builds get the same look from the class setWarning() added.
+		if (requireApiVersion('1.13.0')) b.setDestructive();
+		else b.buttonEl.addClass('mod-warning');
+		b.setButtonText('Logout').onClick(async () => {
+			await this.plugin.logout();
+			this.renderAccount(setting);
 		});
 	}
 }
